@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Linux DO · 终端 TUI 外观
 // @namespace    https://linux.do/
-// @version      0.5.1
+// @version      0.5.2
 // @description  终端 AI TUI 风格的 LinuxDo（Claude Code / Codex CLI 双配色）
 // @author       czm15053
 // @match        https://linux.do/*
@@ -180,9 +180,17 @@
       /^\/c\//.test(pathname) || /^\/tag\//.test(pathname);
   }
 
-  function listApiForPath(pathname) {
+  function newSubset(search) {
+    const subset = new URLSearchParams(search).get("subset");
+    return subset === "all" || subset === "replies" ? subset : "topics";
+  }
+
+  function listApiForPath(pathname, search = "") {
     if (pathname === "/" || pathname === "/latest") return "/latest.json";
-    if (pathname === "/new") return "/new.json";
+    if (/^\/new\/?$/.test(pathname)) {
+      const subset = newSubset(search);
+      return subset === "all" ? "/new.json" : `/new.json?subset=${subset}`;
+    }
     if (pathname === "/unread" || pathname === "/unseen") return "/unseen.json";
     if (pathname === "/top") return "/top.json";
     if (pathname === "/hot") return "/hot.json";
@@ -200,7 +208,7 @@
   /** 列表路由的终端风显示名（面包屑 / 状态栏 / 列表头共用） */
   function routeLabelForPath(pathname) {
     if (pathname === "/" || pathname === "/latest") return "latest";
-    if (pathname === "/new") return "new";
+    if (/^\/new\/?$/.test(pathname)) return "new";
     if (pathname === "/unread" || pathname === "/unseen") return "unread";
     if (pathname === "/top") return "top";
     if (pathname === "/hot") return "hot";
@@ -405,7 +413,30 @@
       border-bottom: 1px dashed var(--tt-text-faint);
     }
     .tt-topbar .cat:hover { background: var(--tt-accent-dim); }
-    .tt-topbar .user { flex: none; padding-left: 16px; }
+    .tt-topbar { position: relative; }
+    .tt-bell, .tt-notify button {
+      background: transparent; border: 1px solid var(--tt-border-soft);
+      border-radius: 5px; color: var(--tt-text-secondary); font: inherit; cursor: pointer;
+    }
+    .tt-bell { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 8px; }
+    .tt-bell-count { color: var(--tt-green); }
+    .tt-bell:hover, .tt-notify button:hover { color: var(--tt-accent); }
+    .tt-notify {
+      position: absolute; right: 14px; top: 100%; z-index: 12;
+      width: min(400px, calc(100vw - 28px)); max-height: 60vh; overflow: auto;
+      box-sizing: border-box; padding: 12px; border: 1px solid var(--tt-border-strong);
+      border-radius: 8px; background: var(--tt-bg); color: var(--tt-text);
+      box-shadow: 0 8px 24px #0008; letter-spacing: normal;
+    }
+    .tt-notify-head, .tt-notify-row { display: flex; align-items: baseline; gap: 8px; }
+    .tt-notify-head { justify-content: space-between; }
+    .tt-notify-msg { margin: 8px 0 0; color: var(--tt-text-secondary); }
+    .tt-notify-row { padding: 7px 0; border-bottom: 1px solid var(--tt-border-soft); }
+    .tt-notify-row:last-child { border-bottom: none; }
+    .tt-notify-row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .tt-notify a { color: var(--tt-accent); }
+    .tt-notify-history:not([hidden]) { display: block; margin-top: 8px; }
+    .tt-notify-row button, .tt-notify-row small { flex: none; }
 
     /* ---------- 主滚动区（撑满全宽，真终端没有左右留白） ---------- */
     .tt-main {
@@ -490,6 +521,14 @@
     .tt-list-head .vchip.on { color: var(--tt-accent); }
     .tt-list-head .vchip.on::before { content: "["; color: var(--tt-text-faint); }
     .tt-list-head .vchip.on::after { content: "]"; color: var(--tt-text-faint); }
+    .tt-new-subsets { padding: 6px 0; }
+    .tt-new-subsets button {
+      color: var(--tt-text-secondary); font: inherit; background: transparent;
+      border: 1px solid transparent; border-radius: 4px; padding: 3px 8px; cursor: pointer;
+    }
+    .tt-new-subsets button:hover, .tt-new-subsets button[aria-pressed="true"] {
+      color: var(--tt-accent); border-color: var(--tt-border-soft);
+    }
     /* Codex: chips 伪装成 "Filter: [Cwd] All" 式的筛选行 */
     html.${ROOT_CLASS}.tt-codex .tt-list-head .views::before { content: "view:"; color: var(--tt-text-dim); }
     .tt-trow {
@@ -848,7 +887,6 @@
     .tt-statusbar .spacer { flex: 1; border-right: none; }
     .tt-statusbar .clickable { cursor: pointer; border-right: 1px solid var(--tt-border-soft); }
     .tt-statusbar .clickable:hover { color: var(--tt-accent); }
-    .tt-statusbar .unread { color: var(--tt-green); }
     .tt-statusbar .clock { border-left: 1px solid var(--tt-border-soft); }
 
     /* ---------- 分类 Select 浮层 ---------- */
@@ -1729,6 +1767,7 @@
 
   function navigateInApp(url) {
     if (!url) return;
+    closeNotifications(document.querySelector(".tt-app"));
     let path = url;
     try {
       if (/^https?:/i.test(url)) {
@@ -1769,12 +1808,29 @@
       </div>
       <div class="tt-topbar">
         <div class="path"><span class="brand">❯ linux.do</span> / <span class="seg">~</span> / <span class="cat" data-action="categories" title="切换分类"></span></div>
-        <div class="user"></div>
+        <button type="button" class="tt-bell" data-action="notifications" aria-label="消息通知" aria-controls="tt-notify" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+          <span class="tt-bell-count" hidden></span>
+        </button>
+        <section id="tt-notify" class="tt-notify" aria-label="我的消息" hidden>
+          <div class="tt-notify-head"><strong>我的消息</strong><span>
+            <button type="button" data-action="notifications-ignore-all" title="将所有站内通知标记已读" disabled>全部忽略</button>
+            <button type="button" data-action="notifications-close" aria-label="关闭消息">×</button>
+          </span></div>
+          <p class="tt-notify-msg" role="status"></p>
+          <div class="tt-notify-list"></div>
+          <a class="tt-notify-history" hidden data-action="goto">查看全部通知</a>
+        </section>
       </div>
       <div class="tt-main">
         <section id="tt-view-list">
           <div class="tt-splash"></div>
           <div class="tt-list-head"><span class="title"></span><span class="views"></span><span class="count"></span></div>
+          <div class="tt-new-subsets" role="group" aria-label="新帖筛选" hidden>
+            <button type="button" data-action="goto" data-href="/new?subset=topics" data-subset="topics">话题</button>
+            <button type="button" data-action="goto" data-href="/new?subset=all" data-subset="all">所有</button>
+            <button type="button" data-action="goto" data-href="/new?subset=replies" data-subset="replies">回复</button>
+          </div>
           <div class="tt-trows"></div>
         </section>
         <section id="tt-view-detail">
@@ -1801,7 +1857,6 @@
         <span class="seg route"></span>
         <span class="seg clickable floorseg" data-action="floor-menu" title="跳转到楼层">[#] -/-</span>
         <span class="seg spacer"></span>
-        <span class="seg clickable unread" data-action="notifications">[·] unread</span>
         <span class="seg clickable" data-action="native-view">native</span>
         <span class="seg clock"></span>
       </div>
@@ -1875,7 +1930,7 @@
       ? pinyinSlugOf(categoryById(threadState.categoryId) || { name: "", slug: "topic", id: 0 })
       : label;
     app.querySelector(".tt-topbar .cat").textContent = isTopic ? catLabel : label;
-    app.querySelector(".tt-topbar .user").textContent = `${getCurrentUsername() || "guest"}@linux.do`;
+    paintUnread(app);
     const composeInput = app.querySelector(".tt-composer textarea.input");
     if (composeInput) {
       composeInput.placeholder = isTopic
@@ -1905,20 +1960,21 @@
       }
     }
 
+    const subsets = app.querySelector(".tt-new-subsets");
+    subsets.hidden = !/^\/new\/?$/.test(pathname);
+    if (!subsets.hidden) {
+      const active = newSubset(location.search);
+      for (const button of subsets.querySelectorAll("button")) {
+        button.setAttribute("aria-pressed", String(active === button.dataset.subset));
+      }
+    }
+
     // composer 底部 hints：按变体换真实产品的提示语系（两者都是 "? for shortcuts"）
     const hints = app.querySelector(".tt-composer .hints");
     if (hints) {
       hints.innerHTML = currentVariant() === "codex"
         ? `<span><b>↵</b> open</span><span><b>/</b> categories</span><span><b>shift+tab</b> cycle</span><span><b>?</b> for shortcuts</span>`
         : `<span><b>↵</b> open</span><span><b>/</b> categories</span><span><b>esc</b> back</span><span><b>?</b> for shortcuts</span>`;
-    }
-
-    // 用户名异步到位后补写一次
-    if (!getCurrentUsername()) {
-      setTimeout(() => {
-        const u = getCurrentUsername();
-        if (u) app.querySelector(".tt-topbar .user").textContent = `${u}@linux.do`;
-      }, 1500);
     }
   }
 
@@ -1937,22 +1993,128 @@
 
   let unreadCount = null;
   let unreadAt = 0;
+  let unreadRequest = 0;
+  let notifyRequest = 0;
+  let notificationWritePending = false;
 
-  async function refreshUnread() {
-    if (Date.now() - unreadAt < 60000) return;
+  function paintUnread(app = document.querySelector(".tt-app")) {
+    const badge = app?.querySelector(".tt-bell-count");
+    if (!badge) return;
+    badge.hidden = !(unreadCount > 0);
+    badge.textContent = unreadCount > 0 ? String(unreadCount) : "";
+    badge.parentElement.setAttribute("aria-label", unreadCount > 0 ? `消息通知，${unreadCount} 条未读` : "消息通知");
+  }
+
+  async function refreshUnread(force = false) {
+    if (!force && Date.now() - unreadAt < 60000) return;
     unreadAt = Date.now();
+    const request = ++unreadRequest;
     try {
-      const data = await api("/notifications/unread_count.json");
-      unreadCount = typeof data === "number" ? data : Number(data.unread_notifications_count || 0);
-      const el = document.querySelector(".tt-app .tt-statusbar .unread");
-      if (el) el.textContent = `[${unreadCount}] unread`;
-    } catch { /* ignore */ }
+      const data = await api("/notifications/totals.json");
+      if (request !== unreadRequest || data.unread_notifications == null) return;
+      const count = Number(data.unread_notifications) + Number(data.unread_personal_messages || 0);
+      if (Number.isFinite(count) && count >= 0) {
+        unreadCount = count;
+        paintUnread();
+      }
+    } catch { /* 保留上次确认的计数 */ }
+  }
+
+  function notificationRow(item) {
+    const id = String(item.id ?? "");
+    const topic = String(item.topic_id ?? "");
+    const post = String(item.post_number ?? "");
+    const slug = /^[\w-]+$/.test(item.slug || "") ? item.slug : "topic";
+    const url = /^\d+$/.test(topic) ? `/t/${slug}/${topic}${/^\d+$/.test(post) ? "/" + post : ""}` : "";
+    const data = item.data || {};
+    const who = data.display_username || data.original_username || item.acting_user_name || data.username || "";
+    const verb = { 1: "提及了你", 2: "回复了你", 3: "引用了你", 5: "赞了你的帖子", 6: "发来私信", 7: "邀请你加入私信", 12: "徽章", 25: "回应了你" }[item.notification_type];
+    const label = escapeHtml([who, verb, data.topic_title || item.fancy_title || data.badge_name || data.message].filter(Boolean).join(" · ") || "站内通知");
+    const canIgnore = item.read === false && /^\d+$/.test(id);
+    return `<div class="tt-notify-row">${url ? `<a href="${url}" data-action="goto" data-href="${url}">${label}</a>` : `<span>${label}</span>`}
+      ${canIgnore ? `<button type="button" data-action="notification-ignore" data-id="${id}" title="忽略（标记已读）">忽略</button>` : item.read ? "<small>已读</small>" : ""}
+    </div>`;
+  }
+
+  function closeNotifications(app, restoreFocus = false) {
+    const panel = app?.querySelector(".tt-notify");
+    if (!panel || panel.hidden) return;
+    ++notifyRequest;
+    panel.hidden = true;
+    const bell = app.querySelector(".tt-bell");
+    bell.setAttribute("aria-expanded", "false");
+    if (restoreFocus) bell.focus();
+  }
+
+  async function toggleNotifications(app) {
+    const panel = app.querySelector(".tt-notify");
+    if (!panel.hidden) { closeNotifications(app, true); return; }
+    const request = ++notifyRequest;
+    const status = panel.querySelector(".tt-notify-msg");
+    const list = panel.querySelector(".tt-notify-list");
+    panel.hidden = false;
+    const historyLink = panel.querySelector(".tt-notify-history");
+    const username = getCurrentUsername();
+    historyLink.hidden = !username;
+    if (username) historyLink.href = historyLink.dataset.href = `/u/${encodeURIComponent(username)}/notifications`;
+    app.querySelector(".tt-bell").setAttribute("aria-expanded", "true");
+    status.textContent = "正在加载消息…";
+    const ignoreAll = panel.querySelector('[data-action="notifications-ignore-all"]');
+    ignoreAll.disabled = true;
+    list.replaceChildren();
+    try {
+      const data = await api("/notifications?limit=30&recent=true&silent=true");
+      if (request !== notifyRequest || !panel.isConnected) return;
+      if (!Array.isArray(data.notifications)) throw new Error("Invalid notifications");
+      list.innerHTML = data.notifications.map(notificationRow).join("");
+      status.textContent = data.notifications.length ? "" : "暂无消息";
+      ignoreAll.disabled = !data.notifications.length || notificationWritePending;
+      refreshUnread(true);
+    } catch {
+      if (request === notifyRequest && panel.isConnected) {
+        status.textContent = "加载失败，请确认已登录后重新打开铃铛。";
+      }
+    }
+  }
+
+  async function ignoreNotifications(button, all = false) {
+    const id = button.dataset.id;
+    if ((!all && !/^\d+$/.test(id)) || button.disabled || notificationWritePending) return;
+    const panel = button.closest(".tt-notify");
+    const status = panel.querySelector(".tt-notify-msg");
+    notificationWritePending = true;
+    button.disabled = true;
+    status.textContent = "";
+    try {
+      const token = csrfToken();
+      if (!token) throw new Error("Missing CSRF token");
+      const result = await fetch(all ? "/notifications/mark-read" : `/notifications/read?id=${id}`, {
+        method: "PUT", credentials: "same-origin",
+        headers: { Accept: "application/json", "X-CSRF-Token": token, "X-Requested-With": "XMLHttpRequest" }
+      });
+      if (!result.ok || !(await result.json()).success) throw new Error("Mark read failed");
+      const selector = all ? '[data-action="notification-ignore"]' : `[data-action="notification-ignore"][data-id="${id}"]`;
+      for (const target of panel.querySelectorAll(selector)) {
+        const read = document.createElement("small");
+        read.textContent = "已读";
+        if (document.activeElement === target && !panel.hidden) panel.querySelector('[data-action="notifications-close"]').focus();
+        target.replaceWith(read);
+      }
+      if (all) status.textContent = "已将通知标记为已读。";
+      refreshUnread(true);
+    } catch {
+      if (panel.isConnected) status.textContent = "忽略失败，消息仍保留。请重试。";
+    } finally {
+      notificationWritePending = false;
+      button.disabled = false;
+      const ignoreAll = panel.querySelector('[data-action="notifications-ignore-all"]');
+      ignoreAll.disabled = !panel.querySelector(".tt-notify-row");
+    }
   }
 
   /* ============================== 列表视图 ============================== */
 
   const listState = {
-    path: "",
     apiPath: "",
     pendingPath: null, // 加载中被挤掉的下一个目标路由，完成后跟上
     moreUrl: null,
@@ -2057,6 +2219,18 @@
     if (!append) listState.selIdx = -1;
     const more = data.topic_list && data.topic_list.more_topics_url;
     listState.moreUrl = more || null;
+    // Discourse 的分页链接可能是页面路由；保持当前过滤条件和 JSON 响应。
+    if (more && /^\/new\.json(?:\?|$)/.test(listState.apiPath)) {
+      const next = new URL(more, location.origin);
+      if (next.origin !== location.origin || !/^\/new(?:\.json)?\/?$/.test(next.pathname)) {
+        listState.moreUrl = null;
+      } else {
+        const subset = new URL(listState.apiPath, location.origin).searchParams.get("subset");
+        if (subset) next.searchParams.set("subset", subset);
+        else next.searchParams.delete("subset");
+        listState.moreUrl = "/new.json" + next.search;
+      }
+    }
     renderListRows();
   }
 
@@ -2076,18 +2250,19 @@
     if (listState.failedAt && listState.failedPath === apiPath && Date.now() - listState.failedAt < 10000) return;
     listState.loading = true;
     listState.apiPath = apiPath;
-    // 只在真正的列表路由记录 path，避免被详情页后台预载的 latest 污染 Esc 返回
-    if (isHomePath(location.pathname)) listState.path = location.pathname;
     renderListRows();
     try {
       const data = await api(apiPath);
-      if (listState.apiPath !== apiPath) return; // 路由已切走
+      if (listState.apiPath !== apiPath ||
+          (isHomePath(location.pathname) && listApiForPath(location.pathname, location.search) !== apiPath)) return;
       listState.failedAt = 0;
       listState.failedPath = "";
+      listState.loading = false;
       applyListJson(data, false);
     } catch (err) {
       listState.failedAt = Date.now();
       listState.failedPath = apiPath;
+      listState.loading = false;
       renderListRows();
       const status = /HTTP (\d+)/.exec(err && err.message || "")?.[1];
       const box = document.querySelector(".tt-app .tt-trows .tt-list-status");
@@ -2110,9 +2285,13 @@
   async function loadMoreList() {
     if (!listState.moreUrl || listState.loading) return;
     listState.loading = true;
+    const apiPath = listState.apiPath;
     try {
       const data = await api(listState.moreUrl);
-      applyListJson(data, true);
+      if (isHomePath(location.pathname) && listApiForPath(location.pathname, location.search) === apiPath) {
+        listState.loading = false;
+        applyListJson(data, true);
+      }
     } catch { /* 保留现状 */ } finally {
       listState.loading = false;
       const pending = listState.pendingPath;
@@ -3750,6 +3929,10 @@
       if (e.target === e.currentTarget) e.currentTarget.classList.remove("open");
     });
 
+    app.addEventListener("pointerdown", (e) => {
+      if (!e.target.closest?.(".tt-notify, .tt-bell")) closeNotifications(app);
+    });
+
     // 全局点击委托
     app.addEventListener("click", (e) => {
       const t = e.target instanceof Element ? e.target : null;
@@ -3806,7 +3989,14 @@
       }
 
       if (!action) return;
-      if (action === "goto") { navigateInApp(actEl.dataset.href); return; }
+      if (action === "goto") {
+        if (actEl.tagName === "A") {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+        }
+        navigateInApp(actEl.dataset.href);
+        return;
+      }
       if (action === "categories") { openOverlay(); return; }
       if (action === "back") { navigateInApp(lastListPath); return; }
       if (action === "composer") {
@@ -3814,7 +4004,10 @@
         else openNewTopicComposer();
         return;
       }
-      if (action === "notifications") { navigateInApp("/notifications"); return; }
+      if (action === "notifications") { toggleNotifications(app); return; }
+      if (action === "notifications-close") { closeNotifications(app, true); return; }
+      if (action === "notification-ignore") { ignoreNotifications(actEl); return; }
+      if (action === "notifications-ignore-all") { ignoreNotifications(actEl, true); return; }
       if (action === "native-view") { setViewMode("native"); return; }
       if (action === "floor-menu") { openFloorMenu(); return; }
       if (action === "reply") {
@@ -4041,6 +4234,8 @@
     const isHome = isHomePath(pathname);
     const supported = isTopic || isHome;
 
+    const existing = document.querySelector(".tt-app");
+    if (existing && existing.dataset.route !== location.href) closeNotifications(existing);
     document.documentElement.classList.toggle(LOCK_CLASS, supported);
 
     if (!supported) {
@@ -4049,7 +4244,7 @@
       return;
     }
 
-    ensureApp();
+    ensureApp().dataset.route = location.href;
 
     if (isTopic) {
       // 没有列表缓存时后台补一份 latest，供返回列表 / Esc 用
@@ -4057,13 +4252,14 @@
       showView("detail");
       loadTopic(topicIdFromPath(pathname));
     } else {
-      lastListPath = pathname;
+      lastListPath = pathname + location.search;
       showView("list");
       // 每次进列表都重画 splash（Recent activity 反映最新会话历史）
       const splash = document.querySelector(".tt-app .tt-splash");
       if (splash) splash.innerHTML = splashHtml();
-      const apiPath = listApiForPath(pathname);
-      if (listState.apiPath && listState.apiPath !== apiPath && listState.path !== pathname) {
+      const apiPath = listApiForPath(pathname, location.search);
+      if (listState.apiPath && listState.apiPath !== apiPath) {
+        listState.moreUrl = null;
         listState.topics = [];
         listState.selIdx = -1;
       }
@@ -4129,6 +4325,16 @@
       if (viewMode() !== "tui") return;
       if (document.querySelector(".tt-app") === null) return;
 
+      const notifications = document.querySelector(".tt-notify");
+      if (notifications && !notifications.hidden) {
+        if (key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeNotifications(notifications.closest(".tt-app"), true);
+        }
+        return; // 不把 Enter / 方向键交给帖子列表
+      }
+
       // 快捷键指引：? 唤出；打开时只响应 esc/? 关闭
       const help = document.querySelector(".tt-app .tt-help");
       if (help?.classList.contains("open")) {
@@ -4175,7 +4381,7 @@
         return;
       }
 
-      if (inInput) return;
+      if (inInput || ((key === "Enter" || key === " ") && e.target?.closest?.(".tt-bell, .tt-new-subsets button"))) return;
 
       const app = document.querySelector(".tt-app");
       const isDetail = app?.dataset.view === "detail";
@@ -4196,7 +4402,7 @@
       if (key === "Escape") {
         if (isDetail) {
           e.preventDefault();
-          navigateInApp(listState.path || lastListPath);
+          navigateInApp(lastListPath);
         }
         return;
       }

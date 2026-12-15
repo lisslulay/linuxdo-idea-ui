@@ -288,6 +288,8 @@ https://github.com/czm15053/linuxdo-idea-ui/raw/main/linuxdo-terminal.user.js
   - Claude：版本盒、Tips、What's new、awaiting/working/completed 计数
   - Codex：directory / permissions / model 信息行 + 每日轮换 Tip
 - **话题列表**：渲染为终端会话列表，显示已读/未读圆点、置顶标、回复数；底部提示真实快捷键
+- **站内通知**：右上角铃铛显示未读数，打开可读近期消息；支持单条「忽略」或「全部忽略」，只标记已读，不删除或屏蔽通知。
+- **新帖筛选**：全站「新帖」默认只看「话题」，也可切到「所有」或「回复」；显式选择随地址保留。
 - **话题详情**：帖子渲染为 assistant turn，含折叠式 thinking 块、假工具调用、真实帖子内容；支持上下滚动加载更多楼层
 - **底部 composer**：`Enter` 发送、`Shift+Enter` 换行、`Esc` 清除；API 发送失败后自动 fallback 到原生编辑器；可回复指定楼层
 - **跳转楼层与记忆**：状态栏 `[#] 当前/总楼数` 实时跟随滚动，点击或按 `#` 输入楼层号跳转（落点高亮闪烁，未渲染楼层自动拉取目标窗口）；引用卡 `↵#N` 跳引用楼层并可「返回原处」；进帖自动回到上次阅读位置（登录态走服务端进度，匿名用本机记忆兜底）；阅读计时按原生 screen-track 语义上报 `/topics/timings`（可见楼层计时、3 分钟不滚暂停、每楼 6 分钟上限、15s 周期 flush），服务端已读进度真实推进
