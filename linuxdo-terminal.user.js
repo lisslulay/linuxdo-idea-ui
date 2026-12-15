@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Linux DO · 终端 TUI 外观
 // @namespace    https://linux.do/
-// @version      0.5.2
+// @version      0.5.3
 // @description  终端 AI TUI 风格的 LinuxDo（Claude Code / Codex CLI 双配色）
 // @author       czm15053
 // @match        https://linux.do/*
@@ -84,10 +84,11 @@
     return `${date.getMonth() + 1}/${String(date.getDate()).padStart(2, "0")}`;
   }
 
-  async function api(path) {
+  async function api(path, { cache = "default" } = {}) {
     const resp = await fetch(path, {
       headers: { Accept: "application/json" },
-      credentials: "same-origin"
+      credentials: "same-origin",
+      cache
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return resp.json();
@@ -525,6 +526,10 @@
     .tt-new-subsets button {
       color: var(--tt-text-secondary); font: inherit; background: transparent;
       border: 1px solid transparent; border-radius: 4px; padding: 3px 8px; cursor: pointer;
+    }
+    .tt-new-subsets .tt-new-refresh { margin-left: 16px; }
+    .tt-new-subsets .tt-new-refresh.has-update {
+      color: var(--tt-accent); background: var(--tt-accent-dim); border-color: var(--tt-border-soft);
     }
     .tt-new-subsets button:hover, .tt-new-subsets button[aria-pressed="true"] {
       color: var(--tt-accent); border-color: var(--tt-border-soft);
@@ -1830,6 +1835,7 @@
             <button type="button" data-action="goto" data-href="/new?subset=topics" data-subset="topics">话题</button>
             <button type="button" data-action="goto" data-href="/new?subset=all" data-subset="all">所有</button>
             <button type="button" data-action="goto" data-href="/new?subset=replies" data-subset="replies">回复</button>
+            <button type="button" class="tt-new-refresh" data-action="new-refresh"><span aria-hidden="true">↻</span> <span class="tt-new-refresh-label" aria-live="polite">刷新</span></button>
           </div>
           <div class="tt-trows"></div>
         </section>
@@ -1964,9 +1970,10 @@
     subsets.hidden = !/^\/new\/?$/.test(pathname);
     if (!subsets.hidden) {
       const active = newSubset(location.search);
-      for (const button of subsets.querySelectorAll("button")) {
+      for (const button of subsets.querySelectorAll("[data-subset]")) {
         button.setAttribute("aria-pressed", String(active === button.dataset.subset));
       }
+      paintNewRefresh(app);
     }
 
     // composer 底部 hints：按变体换真实产品的提示语系（两者都是 "? for shortcuts"）
@@ -2125,6 +2132,48 @@
     selIdx: -1
   };
 
+  const NEW_POLL_INTERVAL = 60_000;
+  let newListSnapshot = null; // 最近一次实际渲染的第一页，不包含滚动加载的数据
+  let newListProbe = null;
+
+  function newPageSignature(topics) {
+    return JSON.stringify(topics.map((t) => [t.id, t.title, t.last_posted_at, t.posts_count]));
+  }
+
+  function paintNewRefresh(app = document.querySelector(".tt-app")) {
+    const button = app?.querySelector(".tt-new-refresh");
+    if (!button || !/^\/new\/?$/.test(location.pathname)) return;
+    const path = listApiForPath(location.pathname, location.search);
+    const changed = newListSnapshot?.path === path && newListSnapshot.changed;
+    const refreshing = listState.loading && listState.apiPath === path;
+    const failed = !!listState.failedAt && listState.failedPath === path;
+    const label = refreshing ? "刷新中…" : failed ? "刷新失败 · 重试" : changed ? "有更新 · 刷新" : "刷新";
+    const text = button.querySelector(".tt-new-refresh-label");
+    if (text.textContent !== label) text.textContent = label;
+    button.classList.toggle("has-update", Boolean(changed));
+    button.disabled = refreshing;
+  }
+
+  async function checkNewListUpdates() {
+    const snapshot = newListSnapshot;
+    if (!snapshot || newListProbe || listState.loading || document.hidden ||
+        otherThemeActive() || viewMode() !== "tui" || !/^\/new\/?$/.test(location.pathname) ||
+        snapshot.path !== listApiForPath(location.pathname, location.search)) return;
+    newListProbe = snapshot;
+    try {
+      const data = await api(snapshot.path, { cache: "no-store" });
+      if (newListSnapshot !== snapshot || !/^\/new\/?$/.test(location.pathname) ||
+          snapshot.path !== listApiForPath(location.pathname, location.search)) return;
+      const topics = data.topic_list?.topics;
+      if (Array.isArray(topics)) {
+        snapshot.changed = newPageSignature(topics) !== snapshot.signature;
+        paintNewRefresh();
+      }
+    } catch { /* 无法检查时保留现状，不干扰列表 */ } finally {
+      newListProbe = null;
+    }
+  }
+
   function topicHref(topic) {
     return `/t/${topic.slug || "topic"}/${topic.id}`;
   }
@@ -2216,6 +2265,11 @@
     const existing = new Set(append ? listState.topics.map((t) => t.id) : []);
     const fresh = topics.filter((t) => !existing.has(t.id));
     listState.topics = append ? listState.topics.concat(fresh) : topics;
+    if (!append) {
+      newListSnapshot = /^\/new\.json(?:\?|$)/.test(listState.apiPath)
+        ? { path: listState.apiPath, signature: newPageSignature(topics), changed: false }
+        : null;
+    }
     if (!append) listState.selIdx = -1;
     const more = data.topic_list && data.topic_list.more_topics_url;
     listState.moreUrl = more || null;
@@ -2252,7 +2306,7 @@
     listState.apiPath = apiPath;
     renderListRows();
     try {
-      const data = await api(apiPath);
+      const data = await api(apiPath, { cache: force ? "no-store" : "default" });
       if (listState.apiPath !== apiPath ||
           (isHomePath(location.pathname) && listApiForPath(location.pathname, location.search) !== apiPath)) return;
       listState.failedAt = 0;
@@ -2286,6 +2340,7 @@
     if (!listState.moreUrl || listState.loading) return;
     listState.loading = true;
     const apiPath = listState.apiPath;
+    paintNewRefresh();
     try {
       const data = await api(listState.moreUrl);
       if (isHomePath(location.pathname) && listApiForPath(location.pathname, location.search) === apiPath) {
@@ -2297,6 +2352,7 @@
       const pending = listState.pendingPath;
       listState.pendingPath = null;
       if (pending && pending !== listState.apiPath) loadList(pending, true);
+      else paintNewRefresh();
     }
   }
 
@@ -3997,6 +4053,13 @@
         navigateInApp(actEl.dataset.href);
         return;
       }
+      if (action === "new-refresh") {
+        if (listState.loading || !/^\/new\/?$/.test(location.pathname)) return;
+        listState.failedAt = 0;
+        listState.failedPath = "";
+        loadList(listApiForPath(location.pathname, location.search), true);
+        return;
+      }
       if (action === "categories") { openOverlay(); return; }
       if (action === "back") { navigateInApp(lastListPath); return; }
       if (action === "composer") {
@@ -4517,6 +4580,8 @@
     bindOutsideCloseComposer();
     bindKeyboard();
     startReadTracking(); // 阅读计时上报（模块级开关，重复调用安全）
+
+    setInterval(checkNewListUpdates, NEW_POLL_INTERVAL);
 
     // 定时刷新未读
     if (!window.__ttUnreadTimer) {

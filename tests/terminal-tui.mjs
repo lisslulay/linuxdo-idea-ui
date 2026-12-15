@@ -126,3 +126,57 @@ test("新帖默认话题，所有/回复使用对应接口，保留分页和浏�
     assert.equal(await all.getAttribute("aria-pressed"), "true");
   });
 });
+
+test("新帖更新提示只检查当前子集，点击才刷新，失败可重试", async (t) => {
+  let latest = [{ id: 201, title: "fixture-existing", last_posted_at: "2026-12-15T06:00:00Z", posts_count: 1 }];
+  let fail = false;
+  const requests = [];
+  await withPage(t, async (route, url) => {
+    if (url.pathname === "/new.json") {
+      const subset = url.searchParams.get("subset");
+      requests.push(subset);
+      if (fail) return route.fulfill({ status: 503, json: { errors: ["fixture"] } });
+      return route.fulfill({ json: { topic_list: { topics: subset === "topics" ? latest : [{ id: 202, title: "fixture-reply" }] } } });
+    }
+    return route.fulfill({ json: { unread_notifications: 0 } });
+  }, async (page) => {
+    await page.clock.install();
+    await page.goto("https://linux.do/new");
+    const rows = page.locator(".tt-trow");
+    await rows.getByText("fixture-existing", { exact: true }).waitFor();
+    const refresh = page.getByRole("button", { name: "刷新", exact: true });
+    await refresh.waitFor({ timeout: 3000 });
+    const unchangedTick = page.waitForResponse((r) => r.url().includes("/new.json"));
+    await page.clock.fastForward(60_000);
+    await unchangedTick;
+    assert.equal(await refresh.isVisible(), true);
+
+    latest = [{ ...latest[0], title: "fixture-existing updated", posts_count: 2 }];
+    const tick = page.waitForResponse((r) => r.url().includes("/new.json"));
+    await page.clock.fastForward(60_000);
+    await tick;
+    const update = page.getByRole("button", { name: /有更新/ });
+    await update.waitFor();
+    assert.equal(await rows.getByText("fixture-existing", { exact: true }).count(), 1);
+    assert.equal(await rows.getByText("fixture-existing updated", { exact: true }).count(), 0);
+
+    fail = true;
+    await update.click();
+    const retry = page.getByRole("button", { name: /刷新失败/ });
+    await retry.waitFor();
+    assert.equal(await rows.getByText("fixture-existing", { exact: true }).count(), 1);
+    fail = false;
+    await retry.click();
+    await rows.getByText("fixture-existing updated", { exact: true }).waitFor();
+    await refresh.waitFor();
+    assert.ok(requests.every((subset) => subset === "topics"));
+
+    await page.getByRole("button", { name: "回复", exact: true }).click();
+    await rows.getByText("fixture-reply", { exact: true }).waitFor();
+    const replyTick = page.waitForResponse((r) => r.url().includes("subset=replies"));
+    await page.clock.fastForward(60_000);
+    await replyTick;
+    assert.equal(requests.at(-1), "replies");
+    assert.equal(await refresh.isVisible(), true);
+  });
+});
